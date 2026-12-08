@@ -1,4 +1,4 @@
-"""Vector search over chunks with pgvector (cosine distance, HNSW index)."""
+"""Retrieval: pgvector similarity search, optionally fused with Postgres full-text search."""
 
 from __future__ import annotations
 
@@ -44,37 +44,116 @@ class Hit:
         return {**asdict(self), "location": self.location, "label": self.citation_label}
 
 
-def search(question: str, top_k: int | None = None) -> tuple[list[Hit], int]:
-    """Return the top_k most similar chunks (unfiltered) and retrieval time in ms."""
-    top_k = top_k or get_settings().top_k
+_COLUMNS = """c.id, d.name, d.title, d.source_type, c.page_start, c.page_end,
+               c.section, c.content, 1 - (c.embedding <=> %(qvec)s) AS similarity"""
+
+_VECTOR_SQL = f"""
+    SELECT {_COLUMNS}
+    FROM chunks c JOIN documents d ON d.id = c.document_id
+    ORDER BY c.embedding <=> %(qvec)s
+    LIMIT %(limit)s"""
+
+# Keyword search ranked with BM25, computed from Postgres's full-text index.
+#
+# Postgres's own ts_rank has no inverse document frequency: in a corpus about
+# passwords, "password" counts as much as "argon2id", so long chunks that repeat
+# common words win. BM25 weights each term by how rare it is across the corpus
+# and dampens repeats and long chunks. Natural questions rarely contain every
+# keyword of the passage that answers them, so any matching term qualifies a
+# chunk (OR, not AND).
+#
+# Document frequencies come from ts_stat over all chunks on every query, which
+# is instant at demo scale (a few hundred chunks); a large corpus would keep
+# them in a table updated at ingest time.
+BM25_K1, BM25_B = 1.2, 0.75
+
+_KEYWORD_SQL = f"""
+    WITH terms AS (
+        SELECT DISTINCT lexeme FROM unnest(to_tsvector('english', %(text)s))
+    ),
+    corpus AS (
+        SELECT count(*)::float AS n, avg(length(content))::float AS avgdl FROM chunks
+    ),
+    df AS (
+        SELECT word AS lexeme, ndoc::float AS ndoc
+        FROM ts_stat('SELECT fts FROM chunks')
+        WHERE word IN (SELECT lexeme FROM terms)
+    ),
+    matches AS (
+        SELECT c.id, length(c.content)::float AS dl, u.lexeme,
+               array_length(u.positions, 1)::float AS tf
+        FROM chunks c, unnest(c.fts) u
+        WHERE c.fts @@ to_tsquery('english',
+                  replace(plainto_tsquery('english', %(text)s)::text, ' & ', ' | '))
+          AND u.lexeme IN (SELECT lexeme FROM terms)
+    ),
+    scored AS (
+        SELECT m.id,
+               sum(ln(1 + (corpus.n - df.ndoc + 0.5) / (df.ndoc + 0.5))
+                   * m.tf * {BM25_K1 + 1}
+                   / (m.tf + {BM25_K1} * (1 - {BM25_B} + {BM25_B} * m.dl / corpus.avgdl))) AS bm25
+        FROM matches m JOIN df USING (lexeme) CROSS JOIN corpus
+        GROUP BY m.id
+    )
+    SELECT {_COLUMNS}
+    FROM scored s JOIN chunks c ON c.id = s.id JOIN documents d ON d.id = c.document_id
+    ORDER BY s.bm25 DESC
+    LIMIT %(limit)s"""
+
+RRF_K = 60  # the usual constant for reciprocal rank fusion
+
+
+def _hit(r: dict) -> Hit:
+    return Hit(
+        chunk_id=r["id"],
+        document=r["name"],
+        title=r["title"],
+        source_type=r["source_type"],
+        page_start=r["page_start"],
+        page_end=r["page_end"],
+        section=r["section"],
+        content=r["content"],
+        similarity=round(float(r["similarity"]), 4),
+    )
+
+
+def fuse(*rankings: list[Hit], k: int = RRF_K) -> list[Hit]:
+    """Reciprocal rank fusion: score = sum of 1 / (k + rank) over the rankings
+    a chunk appears in. Rewards chunks that both searches agree on without
+    having to compare cosine similarity with keyword scores directly."""
+    scores: dict[int, float] = {}
+    hits: dict[int, Hit] = {}
+    for ranking in rankings:
+        for rank, h in enumerate(ranking, 1):
+            scores[h.chunk_id] = scores.get(h.chunk_id, 0.0) + 1 / (k + rank)
+            hits.setdefault(h.chunk_id, h)
+    return [hits[i] for i in sorted(scores, key=lambda i: scores[i], reverse=True)]
+
+
+def search(question: str, top_k: int | None = None, mode: str | None = None) -> tuple[list[Hit], int]:
+    """Return the top_k best chunks (unfiltered) and retrieval time in ms.
+
+    Every hit carries its cosine similarity to the question, whichever search
+    found it, so the relevance gate works the same way in both modes."""
+    settings = get_settings()
+    top_k = top_k or settings.top_k
+    mode = mode or settings.retrieval_mode
     t0 = time.perf_counter()
     qvec = np.array(get_embedder().embed_query(question), dtype=np.float32)
     with get_pool().connection() as conn:
-        # Widen the HNSW candidate list so top_k results are exact in practice.
+        # Widen the HNSW candidate list so top results are exact in practice.
         conn.execute("SET hnsw.ef_search = 100")
-        rows = conn.execute(
-            """SELECT c.id, d.name, d.title, d.source_type, c.page_start, c.page_end,
-                      c.section, c.content, 1 - (c.embedding <=> %s) AS similarity
-               FROM chunks c JOIN documents d ON d.id = c.document_id
-               ORDER BY c.embedding <=> %s
-               LIMIT %s""",
-            (qvec, qvec, top_k),
-        ).fetchall()
+        if mode in ("vector", "keyword"):  # single searches, for comparison and debugging
+            sql = _VECTOR_SQL if mode == "vector" else _KEYWORD_SQL
+            rows = conn.execute(sql, {"qvec": qvec, "text": question, "limit": top_k}).fetchall()
+            hits = [_hit(r) for r in rows]
+        else:
+            n = max(settings.hybrid_candidates, top_k)
+            params = {"qvec": qvec, "text": question, "limit": n}
+            vector = [_hit(r) for r in conn.execute(_VECTOR_SQL, params).fetchall()]
+            keyword = [_hit(r) for r in conn.execute(_KEYWORD_SQL, params).fetchall()]
+            hits = fuse(vector, keyword)[:top_k]
     ms = int((time.perf_counter() - t0) * 1000)
-    hits = [
-        Hit(
-            chunk_id=r["id"],
-            document=r["name"],
-            title=r["title"],
-            source_type=r["source_type"],
-            page_start=r["page_start"],
-            page_end=r["page_end"],
-            section=r["section"],
-            content=r["content"],
-            similarity=round(float(r["similarity"]), 4),
-        )
-        for r in rows
-    ]
     return hits, ms
 
 

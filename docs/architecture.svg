@@ -52,8 +52,8 @@
 
   <rect x="880" y="140" width="280" height="130" rx="10" class="db"/>
   <text x="898" y="170" class="t">PostgreSQL + pgvector</text>
-  <text x="898" y="194" class="s">documents · chunks (vector, HNSW</text>
-  <text x="898" y="213" class="s">cosine index) · query_log</text>
+  <text x="898" y="194" class="s">documents · chunks (HNSW vector</text>
+  <text x="898" y="213" class="s">+ full-text index) · query_log</text>
   <text x="898" y="232" class="s">(tokens, cost, latency, citations)</text>
 
   <path d="M230 195 H286" class="line" marker-end="url(#arr)"/>
@@ -78,8 +78,8 @@
 
   <rect x="560" y="374" width="220" height="64" rx="8" class="box"/>
   <circle cx="576" cy="392" r="10" fill="#2563eb"/><text x="572.5" y="396" class="step">2</text>
-  <text x="594" y="397" class="t" font-size="13.5">Top-k vector search</text>
-  <text x="594" y="418" class="s">k = 6, cosine similarity</text>
+  <text x="594" y="397" class="t" font-size="13.5">Hybrid search, k = 6</text>
+  <text x="594" y="418" class="s">vector + BM25 keyword, fused</text>
 
   <rect x="560" y="458" width="220" height="70" rx="8" class="box"/>
   <circle cx="576" cy="476" r="10" fill="#2563eb"/><text x="572.5" y="480" class="step">3</text>
@@ -113,7 +113,7 @@
   <path d="M560 493 H534" class="q" marker-end="url(#arrb)"/>
   <path d="M420 528 V542" class="q" marker-end="url(#arrb)"/>
   <path d="M780 406 H840 V270" class="q" marker-end="url(#arrb)" stroke-dasharray="5 4"/>
-  <text x="846" y="300" class="lbl">SQL: ORDER BY embedding &lt;=&gt; q</text>
+  <text x="846" y="300" class="lbl">SQL: vector + BM25 queries</text>
   <path d="M800 462 H876" class="q" marker-end="url(#arrb)"/>
   <text x="808" y="454" class="lbl">prompt</text>
   <path d="M960 550 V579 H784" class="q" marker-end="url(#arrb)"/>

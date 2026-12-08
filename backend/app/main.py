@@ -8,6 +8,7 @@ import threading
 import time
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
+from typing import Literal
 
 import anthropic
 from fastapi import FastAPI, HTTPException, Query, UploadFile
@@ -118,9 +119,15 @@ def delete_document(doc_id: int) -> dict:
 
 
 @app.get("/api/search")
-def search_endpoint(q: str = Query(min_length=1), k: int = Query(6, ge=1, le=50)) -> dict:
-    hits, ms = search(q, top_k=k)
+def search_endpoint(
+    q: str = Query(min_length=1),
+    k: int = Query(6, ge=1, le=50),
+    mode: Literal["hybrid", "vector", "keyword"] | None = None,
+) -> dict:
+    mode = mode or get_settings().retrieval_mode
+    hits, ms = search(q, top_k=k, mode=mode)
     return {
+        "mode": mode,
         "retrieval_ms": ms,
         "min_similarity": get_settings().min_similarity,
         "hits": [h.to_dict() for h in hits],

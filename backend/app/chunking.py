@@ -165,10 +165,41 @@ def _markdown_sections(text: str) -> list[tuple[str, str]]:
     return sections
 
 
+def _pack_subsections(sections: list[tuple[str, str]], size: int) -> list[tuple[str, str]]:
+    """Keep each heading together with its sub-sections when they fit in one chunk.
+
+    Splitting at every heading leaves fragments: a two-line "MFA Fatigue"
+    intro in one chunk and its "Mitigations" list in another, neither of which
+    matches a question about the topic well. A heading whose whole subtree fits
+    becomes one chunk; otherwise its own text is emitted and each sub-section
+    is packed the same way. Only a heading's descendants are merged into it,
+    never its siblings, so its heading path stays an accurate citation for
+    everything in the chunk. Sub-headings are kept inline as context.
+
+    `sections` are (heading path, body) pairs in document order."""
+    out: list[tuple[str, str]] = []
+    i = 0
+    while i < len(sections):
+        path, body = sections[i]
+        j = i + 1
+        while j < len(sections) and sections[j][0].startswith(path + " > "):
+            j += 1  # sections[i+1:j] is this heading's subtree
+        parts = [_clean(body)]
+        for sub_path, sub_body in sections[i + 1 : j]:
+            parts.append(f"{sub_path.split(' > ')[-1]}\n{_clean(sub_body)}")
+        whole = "\n\n".join(parts)
+        if len(whole) <= size:
+            out.append((path, whole))
+        else:
+            out.append((path, _clean(body)))
+            out.extend(_pack_subsections(sections[i + 1 : j], size))
+        i = j
+    return out
+
+
 def chunk_markdown(text: str, size: int, overlap: int) -> list[Chunk]:
     chunks: list[Chunk] = []
-    for section, body in _markdown_sections(text):
-        body = _clean(body)
+    for section, body in _pack_subsections(_markdown_sections(text), size):
         for start, end in split_spans(body, size, overlap):
             content = body[start:end].strip()
             if len(content) < 40:

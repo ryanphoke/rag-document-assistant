@@ -24,6 +24,10 @@ class Settings(BaseSettings):
 
     # --- Retrieval --------------------------------------------------------
     top_k: int = 6
+    # "hybrid" merges vector search with Postgres full-text (keyword) search
+    # using reciprocal rank fusion; "vector" uses embeddings only.
+    retrieval_mode: str = "hybrid"
+    hybrid_candidates: int = 30  # results taken from each search before fusing
     # Chunks scoring below this cosine similarity are discarded. If nothing is
     # left, the API answers "not found" without calling Claude at all.
     min_similarity: float = 0.60

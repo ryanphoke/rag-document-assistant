@@ -65,6 +65,13 @@ CREATE TABLE IF NOT EXISTS chunks (
 CREATE INDEX IF NOT EXISTS chunks_embedding_hnsw
     ON chunks USING hnsw (embedding vector_cosine_ops);
 
+-- Keyword side of hybrid search: Postgres full-text search over the section
+-- heading and text, kept up to date by Postgres itself.
+ALTER TABLE chunks ADD COLUMN IF NOT EXISTS fts tsvector
+    GENERATED ALWAYS AS (to_tsvector('english', coalesce(section, '') || ' ' || content)) STORED;
+
+CREATE INDEX IF NOT EXISTS chunks_fts_gin ON chunks USING gin (fts);
+
 CREATE TABLE IF NOT EXISTS query_log (
     id                 BIGSERIAL PRIMARY KEY,
     created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
