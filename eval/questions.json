@@ -1,0 +1,22 @@
+[
+  {"id": 1, "question": "What are the six Functions in the CSF 2.0 Core?", "expected": {"document": "NIST.CSWP.29_Cybersecurity_Framework_2.0.pdf", "pages": [8, 9]}},
+  {"id": 2, "question": "What do the CSF Tiers describe, and what are the four Tiers called?", "expected": {"document": "NIST.CSWP.29_Cybersecurity_Framework_2.0.pdf", "pages": [12, 13, 31, 32]}},
+  {"id": 3, "question": "What's the difference between a Current Profile and a Target Profile?", "expected": {"document": "NIST.CSWP.29_Cybersecurity_Framework_2.0.pdf", "pages": [11, 12]}},
+  {"id": 4, "question": "Should we let staff browse social media sites on work computers?", "expected": {"document": "NIST.IR.7621r1_Small_Business_Information_Security.pdf", "pages": [28]}},
+  {"id": 5, "question": "How should we get rid of old company computers and hard drives safely?", "expected": {"document": "NIST.IR.7621r1_Small_Business_Information_Security.pdf", "pages": [28]}},
+  {"id": 6, "question": "Our office keeps losing power during storms. What equipment protects our computers and data?", "expected": {"document": "NIST.IR.7621r1_Small_Business_Information_Security.pdf", "pages": [25]}},
+  {"id": 7, "question": "How should I set up the office Wi-Fi router securely?", "expected": {"document": "NIST.IR.7621r1_Small_Business_Information_Security.pdf", "pages": [27]}},
+  {"id": 8, "question": "If I use full-disk encryption, where should I keep a copy of the encryption key?", "expected": {"document": "NIST.IR.7621r1_Small_Business_Information_Security.pdf", "pages": [28]}},
+  {"id": 9, "question": "What does a recovery playbook typically include?", "expected": {"document": "NIST.SP.1300_CSF_Small_Business_Quick_Start.pdf", "pages": [8]}},
+  {"id": 10, "question": "What questions should a small business ask itself about its incident response plan?", "expected": {"document": "NIST.SP.1300_CSF_Small_Business_Quick_Start.pdf", "pages": [7]}},
+  {"id": 11, "question": "Which password hashing algorithm should I use, and with what parameters?", "expected": {"document": "OWASP_Password_Storage_Cheat_Sheet.md", "sections": ["Introduction", "Argon2id", "Password Hashing Algorithms"]}},
+  {"id": 12, "question": "What is a pepper, and how is it different from a salt?", "expected": {"document": "OWASP_Password_Storage_Cheat_Sheet.md", "sections": ["Peppering", "Salting"]}},
+  {"id": 13, "question": "Is there a maximum input length I need to worry about with bcrypt?", "expected": {"document": "OWASP_Password_Storage_Cheat_Sheet.md", "sections": ["bcrypt"]}},
+  {"id": 14, "question": "What minimum password length should an application enforce?", "expected": {"document": "OWASP_Authentication_Cheat_Sheet.md", "sections": ["Password Strength Controls"]}},
+  {"id": 15, "question": "What should the error message say when a user types the wrong password?", "expected": {"document": "OWASP_Authentication_Cheat_Sheet.md", "sections": ["Authentication and Error Messages", "Authentication Responses", "Login"]}},
+  {"id": 16, "question": "A user lost the phone they use for MFA. How should we let them back in?", "expected": {"document": "OWASP_Multifactor_Authentication_Cheat_Sheet.md", "sections": ["Resetting MFA"]}},
+  {"id": 17, "question": "Attackers keep spamming our users with login approval prompts until someone taps accept. What can we do?", "expected": {"document": "OWASP_Multifactor_Authentication_Cheat_Sheet.md", "sections": ["MFA Fatigue"]}},
+  {"id": 18, "question": "What kinds of data should never be written to application logs?", "expected": {"document": "OWASP_Logging_Cheat_Sheet.md", "sections": ["Data to exclude"]}},
+  {"id": 19, "question": "What is the capital of France?", "expected": null},
+  {"id": 20, "question": "How do I configure horizontal pod autoscaling in Kubernetes?", "expected": null}
+]

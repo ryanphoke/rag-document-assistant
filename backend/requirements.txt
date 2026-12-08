@@ -1,0 +1,13 @@
+fastapi~=0.165
+uvicorn[standard]~=0.56
+python-multipart~=0.0.34
+pydantic-settings~=2.16
+psycopg[binary]~=3.3
+psycopg-pool~=3.3
+pgvector~=0.5
+numpy~=2.5
+pypdf~=7.3
+sentence-transformers~=6.3
+anthropic~=2.18
+# Optional: EMBEDDING_PROVIDER=voyage
+# voyageai
