@@ -30,7 +30,22 @@ outside knowledge, even ones you are confident about.
 results do cover.
 - If the results answer only part of the question, answer that part and say plainly \
 what the documents don't cover.
-- Be concise: a short paragraph or a few bullet points. Plain Markdown, no headings."""
+- Be concise: a short paragraph or a few bullet points. Plain Markdown, no headings.
+- Earlier turns of the conversation, if any, only tell you what the user is referring \
+to. Facts must come from the search results in the latest message, not from earlier \
+answers."""
+
+REWRITE_PROMPT = """You turn a follow-up question into a standalone search query.
+
+You get a short conversation and the user's latest question. Rewrite the latest question \
+so it can be understood without the conversation: resolve words like "it", "that", \
+"those" and "what about ..." using the earlier turns, and keep the user's own terms. If \
+the question already stands on its own, or starts a new topic, return it unchanged.
+
+Reply with the rewritten question only: one line, no quotes, no explanation."""
+
+MAX_HISTORY_TURNS = 4
+MAX_HISTORY_ANSWER_CHARS = 2000
 
 
 @lru_cache
@@ -56,7 +71,63 @@ def build_user_content(question: str, hits: list[Hit]) -> list[dict]:
     return blocks
 
 
-def stream_answer(question: str, hits: list[Hit]) -> Iterator[dict]:
+def recent_history(history: list[dict] | None) -> list[dict]:
+    """The last few turns ({"question", "answer"}), answers trimmed, empty ones dropped."""
+    turns = [t for t in (history or []) if t.get("question") and t.get("answer")]
+    return [
+        {"question": t["question"], "answer": t["answer"][:MAX_HISTORY_ANSWER_CHARS]}
+        for t in turns[-MAX_HISTORY_TURNS:]
+    ]
+
+
+def history_messages(history: list[dict] | None) -> list[dict]:
+    messages: list[dict] = []
+    for t in recent_history(history):
+        messages.append({"role": "user", "content": t["question"]})
+        messages.append({"role": "assistant", "content": t["answer"]})
+    return messages
+
+
+def _fallback_params(s) -> dict:
+    if not s.claude_fallbacks:
+        return {}
+    # If a safety classifier declines, the API retries server-side on
+    # Anthropic's recommended fallback model instead of returning a refusal.
+    return {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
+
+
+def rewrite_question(question: str, history: list[dict]) -> dict:
+    """Make a follow-up question standalone, for retrieval.
+
+    Returns {"query", "model", "input_tokens", "output_tokens"}. If Claude
+    declines or returns nothing, the query falls back to the previous question
+    plus this one, which still gives search the missing topic."""
+    s = get_settings()
+    turns = recent_history(history)
+    transcript = "\n\n".join(f"User: {t['question']}\nAssistant: {t['answer']}" for t in turns)
+    response = get_client().beta.messages.create(
+        model=s.claude_model,
+        max_tokens=4000,
+        system=REWRITE_PROMPT,
+        messages=[{"role": "user", "content":
+                   f"<conversation>\n{transcript}\n</conversation>\n\n"
+                   f"<latest_question>{question}</latest_question>"}],
+        output_config={"effort": "low"},
+        **_fallback_params(s),
+    )
+    text = "".join(b.text for b in response.content if b.type == "text").strip()
+    query = text.splitlines()[0].strip().strip('"') if text else ""
+    if response.stop_reason == "refusal" or not query:
+        query = f"{turns[-1]['question']} {question}" if turns else question
+    return {
+        "query": query,
+        "model": response.model,
+        "input_tokens": response.usage.input_tokens,
+        "output_tokens": response.usage.output_tokens,
+    }
+
+
+def stream_answer(question: str, hits: list[Hit], history: list[dict] | None = None) -> Iterator[dict]:
     """Stream Claude's answer as simple dict events:
 
     {"type": "block"}                         a new text block starts
@@ -71,14 +142,13 @@ def stream_answer(question: str, hits: list[Hit]) -> Iterator[dict]:
         "model": s.claude_model,
         "max_tokens": s.claude_max_tokens,
         "system": SYSTEM_PROMPT,
-        "messages": [{"role": "user", "content": build_user_content(question, hits)}],
+        "messages": [
+            *history_messages(history),
+            {"role": "user", "content": build_user_content(question, hits)},
+        ],
         "output_config": {"effort": s.claude_effort},
+        **_fallback_params(s),
     }
-    if s.claude_fallbacks:
-        # If a safety classifier declines, the API retries server-side on
-        # Anthropic's recommended fallback model instead of returning a refusal.
-        params["betas"] = ["server-side-fallback-2026-07-01"]
-        params["fallbacks"] = "default"
 
     answer_parts: list[str] = []
     with get_client().beta.messages.stream(**params) as stream:

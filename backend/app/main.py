@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 from .config import get_settings
 from .db import get_pool
 from .ingest import SUPPORTED, ensure_schema, ingest_bytes, ingest_dir
-from .llm import NO_ANSWER, stream_answer
+from .llm import NO_ANSWER, recent_history, rewrite_question, stream_answer
 from .pricing import estimate_cost
 from .retrieval import relevant, search
 
@@ -139,8 +139,16 @@ def search_endpoint(
 # ---------------------------------------------------------------------------
 
 
+class Turn(BaseModel):
+    question: str = Field(min_length=1, max_length=2000)
+    answer: str = Field(min_length=1, max_length=20000)
+
+
 class AskRequest(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
+    # Earlier turns of the same conversation (oldest first), for follow-up
+    # questions such as "what about contractors?". Optional.
+    history: list[Turn] = Field(default_factory=list, max_length=20)
 
 
 def _sse(event: dict) -> str:
@@ -156,14 +164,33 @@ def _log_query(**row) -> None:
         conn.execute(f"INSERT INTO query_log ({cols}) VALUES ({vals})", row)
 
 
-def _ask_stream(question: str) -> Iterator[str]:
+def _rewrite(question: str, history: list[dict]) -> dict:
+    """Standalone search query for a follow-up question (see llm.rewrite_question).
+    Never fails the request: on an API error, search with the last question added."""
+    try:
+        r = rewrite_question(question, history)
+        r["cost_usd"] = estimate_cost(r["model"], r["input_tokens"], r["output_tokens"])
+        return r
+    except anthropic.APIError as e:
+        log.warning("Question rewrite failed, using a simple join: %s", e)
+        return {"query": f"{history[-1]['question']} {question}", "model": None,
+                "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0}
+
+
+def _ask_stream(question: str, history: list[dict] | None = None) -> Iterator[str]:
     s = get_settings()
     t0 = time.perf_counter()
 
     def elapsed() -> int:
         return int((time.perf_counter() - t0) * 1000)
 
-    hits, retrieval_ms = search(question)
+    history = recent_history(history)
+    rewrite = {"query": question, "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0}
+    if history:
+        rewrite = _rewrite(question, history)
+        yield _sse({"type": "rewrite", "query": rewrite["query"]})
+
+    hits, retrieval_ms = search(rewrite["query"])
     top = hits[0].similarity if hits else None
     sources = relevant(hits)
     yield _sse(
@@ -181,17 +208,21 @@ def _ask_stream(question: str) -> Iterator[str]:
         total = elapsed()
         _log_query(
             question=question, answer=NOT_FOUND_MESSAGE, status="not_found",
+            input_tokens=rewrite["input_tokens"], output_tokens=rewrite["output_tokens"],
+            cost_usd=rewrite["cost_usd"],
             retrieval_ms=retrieval_ms, total_ms=total, top_similarity=top, chunks_used=0,
         )
-        yield _sse({"type": "done", "status": "not_found", "cost_usd": 0, "total_ms": total,
-                    "retrieval_ms": retrieval_ms, "input_tokens": 0, "output_tokens": 0})
+        yield _sse({"type": "done", "status": "not_found", "cost_usd": rewrite["cost_usd"],
+                    "total_ms": total, "retrieval_ms": retrieval_ms,
+                    "input_tokens": rewrite["input_tokens"],
+                    "output_tokens": rewrite["output_tokens"]})
         return
 
     first_token_ms = None
     final: dict | None = None
     cited: set[int] = set()
     try:
-        for ev in stream_answer(question, sources):
+        for ev in stream_answer(question, sources, history):
             if ev["type"] == "delta" and first_token_ms is None:
                 first_token_ms = elapsed()
             if ev["type"] == "citation":
@@ -231,10 +262,13 @@ def _ask_stream(question: str) -> Iterator[str]:
         status = "no_answer"
     else:
         status = "answered"
-    cost = estimate_cost(
+    cost = round(estimate_cost(
         final["model"], final["input_tokens"], final["output_tokens"],
         final["cache_write_tokens"], final["cache_read_tokens"],
-    )
+    ) + rewrite["cost_usd"], 6)
+    # Token counts include the follow-up rewrite call, if there was one.
+    final["input_tokens"] += rewrite["input_tokens"]
+    final["output_tokens"] += rewrite["output_tokens"]
     citations = [
         {"n": i + 1, "document": sources[i].document, "title": sources[i].title,
          "location": sources[i].location}
@@ -274,7 +308,7 @@ def _fail(question: str, msg: str, retrieval_ms: int, total: int, top, n: int) -
 @app.post("/api/ask")
 def ask(req: AskRequest) -> StreamingResponse:
     return StreamingResponse(
-        _ask_stream(req.question.strip()),
+        _ask_stream(req.question.strip(), [t.model_dump() for t in req.history]),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

@@ -14,6 +14,8 @@ Chat with a library of documents and get answers that cite their sources down to
 
 **Demo corpus:** seven public documents on small-business cybersecurity: three NIST publications (PDF, public domain) and four OWASP Cheat Sheets (Markdown, CC BY-SA 4.0). See [data/docs/SOURCES.md](data/docs/SOURCES.md).
 
+**In Slack:** [Slack AI Assistant for Company Docs](https://github.com/ryanphoke/slack-ai-assistant) puts this backend behind a Slack bot, with threaded replies, linked citations, follow-up questions and 👍/👎 feedback.
+
 ---
 
 ## Features
@@ -24,6 +26,7 @@ Chat with a library of documents and get answers that cite their sources down to
 - **No guessing.** There are two safeguards:
   1. A **relevance gate.** If no chunk scores at least 0.60 cosine similarity, the API answers "not found" without calling Claude. This costs nothing.
   2. A **grounding instruction.** Some retrieved chunks are on-topic but don't answer the question (for example, "What does GDPR require?"). For those, Claude replies with a fixed "I couldn't find an answer to that in the provided documents." The reply is logged as `no_answer`.
+- **Follow-up questions (API).** `/api/ask` takes an optional `history` of earlier questions and answers. Claude first rewrites a follow-up such as "what about contractors?" into a standalone question for retrieval, then answers with the earlier turns as context; facts must still come from the retrieved passages. The rewrite is sent to the client as a `rewrite` event, and its cost is included in the log. Requests without history work exactly as before.
 - **Streaming UI.** Tokens stream into a React chat over Server-Sent Events. Numbered citation chips link to a source list with the document title, page or section, similarity score, and the quoted text.
 - **Cost and latency log.** Every question is stored with input and output tokens, estimated cost, retrieval time, time to first token, total time, status, and which sources were cited. The `/stats` page summarizes the log.
 - **Two evals.** A free retrieval eval (20 questions with expected sources) and a paid answer-quality eval in which Claude grades every claim in every answer against the passages it cites.
@@ -149,7 +152,7 @@ Both use your installed Chrome or Edge and need the app running with an API key.
 | Store | [backend/app/db.py](backend/app/db.py) | `vector(384)` column, HNSW `vector_cosine_ops` index. The configured embedding model is recorded so switching models can't silently corrupt search. |
 | Retrieve | [backend/app/retrieval.py](backend/app/retrieval.py) | 30 candidates from vector search (`ORDER BY embedding <=> query`) and 30 from BM25 keyword search, computed in SQL from a generated `tsvector` column. Merged with reciprocal rank fusion, top 6 kept. Every hit carries its cosine similarity for the relevance gate. |
 | Answer | [backend/app/llm.py](backend/app/llm.py) | Streams from Claude with chunks as `search_result` content blocks (`citations: enabled`). Citation events carry `search_result_index`, which maps straight back to a chunk. Server-side refusal fallback is enabled. |
-| Serve | [backend/app/main.py](backend/app/main.py) | `POST /api/ask` (SSE), `GET /api/search`, `GET/POST/DELETE /api/documents`, `GET /api/stats`, `GET /api/health`. |
+| Serve | [backend/app/main.py](backend/app/main.py) | `POST /api/ask` (SSE; body `{"question", "history"?}`), `GET /api/search`, `GET/POST/DELETE /api/documents`, `GET /api/stats`, `GET /api/health`. |
 | UI | [frontend/src](frontend/src) | Chat with streaming Markdown, citation chips, and a source panel; a document sidebar with upload; the stats page. |
 
 **Why `search_result` blocks instead of "cite [n] in your answer"?** Prompted citations are text the model writes, so they can be wrong or invented. With API citations, every citation is a structured pointer to a block that was actually sent, plus the exact quoted text. The UI shows that quote under each source.
@@ -201,7 +204,7 @@ cd ../frontend && npm install && npm run dev               # UI on :5173 (proxie
 
 - **A bigger eval set.** 20 questions is enough to catch regressions, not to compare close configurations. A few hundred questions, ideally drawn from real user logs, would show whether changes generalise.
 - **Reranking.** Rerank the 30 fused candidates with a cross-encoder or Voyage rerank before taking the top 6.
-- **Follow-up questions.** Each question is answered on its own today. Multi-turn chat would rewrite follow-ups into standalone questions before retrieval, and use prompt caching for the shared context.
+- **Follow-ups in the web chat.** The API already handles follow-up questions (the [Slack assistant](https://github.com/ryanphoke/slack-ai-assistant) uses it), but the React chat still sends each question on its own. Sending the visible conversation as `history` would add it, and prompt caching would keep the shared context cheap.
 
 ## Production notes
 
